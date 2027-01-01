@@ -39,49 +39,44 @@
 </script>
 
 <style>
-    /* ADMIN LIGHT MODE */
+    /* ADMIN LIGHT MODE (Sidebar tetap hitam/gelap, hanya konten utama yang cerah) */
     html[data-role="admin"][data-theme="light"] body {
         background-color: #f5f6f8 !important;
         color: #18202d !important;
     }
     html[data-role="admin"][data-theme="light"] aside {
-        background-color: #ffffff !important;
-        border-color: #e2e8f0 !important;
-        color: #18202d !important;
+        background-color: #0D111C !important;
+        color: #ffffff !important;
     }
-    html[data-role="admin"][data-theme="light"] .bg-\[\#080B13\] {
+    html[data-role="admin"][data-theme="light"] main .bg-\[\#080B13\] {
         background-color: #f5f6f8 !important;
     }
-    html[data-role="admin"][data-theme="light"] .bg-\[\#0D111C\] {
+    html[data-role="admin"][data-theme="light"] main .bg-\[\#0D111C\] {
         background-color: #ffffff !important;
     }
-    html[data-role="admin"][data-theme="light"] .bg-white\/5,
-    html[data-role="admin"][data-theme="light"] .bg-white\/\[0\.02\] {
+    html[data-role="admin"][data-theme="light"] main .bg-white\/5,
+    html[data-role="admin"][data-theme="light"] main .bg-white\/\[0\.02\] {
         background-color: #f8fafc !important;
     }
-    html[data-role="admin"][data-theme="light"] .border-white\/10,
-    html[data-role="admin"][data-theme="light"] .border-white\/5 {
+    html[data-role="admin"][data-theme="light"] main .border-white\/10,
+    html[data-role="admin"][data-theme="light"] main .border-white\/5 {
         border-color: #e2e8f0 !important;
     }
-    html[data-role="admin"][data-theme="light"] .text-white:not(.bg-red-600):not(.bg-red-500):not(.bg-blue-600):not(.bg-emerald-600):not(.bg-green-600):not(.btn-keep-white) {
+    html[data-role="admin"][data-theme="light"] main .text-white:not(.bg-red-600):not(.bg-red-500):not(.bg-blue-600):not(.bg-emerald-600):not(.bg-green-600):not(.btn-keep-white) {
         color: #0f172a !important;
     }
-    html[data-role="admin"][data-theme="light"] .text-gray-300,
-    html[data-role="admin"][data-theme="light"] .text-gray-400 {
+    html[data-role="admin"][data-theme="light"] main .text-gray-300,
+    html[data-role="admin"][data-theme="light"] main .text-gray-400 {
         color: #475569 !important;
     }
-    html[data-role="admin"][data-theme="light"] .text-gray-500 {
+    html[data-role="admin"][data-theme="light"] main .text-gray-500 {
         color: #64748b !important;
     }
-    html[data-role="admin"][data-theme="light"] input:not([type="checkbox"]):not([type="radio"]),
-    html[data-role="admin"][data-theme="light"] select,
-    html[data-role="admin"][data-theme="light"] textarea {
+    html[data-role="admin"][data-theme="light"] main input:not([type="checkbox"]):not([type="radio"]),
+    html[data-role="admin"][data-theme="light"] main select,
+    html[data-role="admin"][data-theme="light"] main textarea {
         background-color: #ffffff !important;
         border-color: #cbd5e1 !important;
-        color: #0f172a !important;
-    }
-    html[data-role="admin"][data-theme="light"] nav a:hover {
-        background-color: #f1f5f9 !important;
         color: #0f172a !important;
     }
 
