@@ -2,6 +2,28 @@
 
 use Illuminate\Support\Str;
 
+$resolveMysqlSslCa = static function (): ?string {
+    $configured = env('MYSQL_ATTR_SSL_CA');
+
+    foreach ([
+        $configured,
+        $configured ? base_path(ltrim((string) $configured, '/\\')) : null,
+        base_path('certs/isrgrootx1.pem'),
+        '/etc/ssl/certs/ca-certificates.crt',
+        '/etc/pki/tls/certs/ca-bundle.crt',
+    ] as $candidate) {
+        if (is_string($candidate) && $candidate !== '' && is_file($candidate)) {
+            return $candidate;
+        }
+    }
+
+    return null;
+};
+
+$mysqlSslOptions = extension_loaded('pdo_mysql')
+    ? array_filter([PDO::MYSQL_ATTR_SSL_CA => $resolveMysqlSslCa()])
+    : [];
+
 return [
 
     /*
@@ -58,12 +80,7 @@ return [
     'prefix_indexes' => true,
     'strict' => true,
     'engine' => null,
-    'options' => extension_loaded('pdo_mysql') ? array_filter([
-        PDO::MYSQL_ATTR_SSL_CA => env(
-            'MYSQL_ATTR_SSL_CA',
-            base_path('certs/isrgrootx1.pem')
-        ),
-    ]) : [],
+    'options' => $mysqlSslOptions,
 ],
 
         'mariadb' => [
@@ -81,9 +98,7 @@ return [
             'prefix_indexes' => true,
             'strict' => true,
             'engine' => null,
-            'options' => extension_loaded('pdo_mysql') ? array_filter([
-                PDO::MYSQL_ATTR_SSL_CA => env('MYSQL_ATTR_SSL_CA'),
-            ]) : [],
+            'options' => $mysqlSslOptions,
         ],
 
         'pgsql' => [
