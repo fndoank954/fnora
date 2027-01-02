@@ -6,14 +6,14 @@ $resolveMysqlSslCa = static function (): ?string {
     $configured = env('MYSQL_ATTR_SSL_CA');
 
     foreach ([
-        $configured,
         $configured ? base_path(ltrim((string) $configured, '/\\')) : null,
+        $configured,
         base_path('certs/isrgrootx1.pem'),
         '/etc/ssl/certs/ca-certificates.crt',
         '/etc/pki/tls/certs/ca-bundle.crt',
     ] as $candidate) {
         if (is_string($candidate) && $candidate !== '' && is_file($candidate)) {
-            return $candidate;
+            return realpath($candidate) ?: $candidate;
         }
     }
 
