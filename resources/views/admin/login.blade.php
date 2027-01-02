@@ -85,15 +85,18 @@
                         Password Admin
                     </label>
 
-                    <input
-                        id="password"
-                        type="password"
-                        name="password"
-                        required
-                        autocomplete="current-password"
-                        placeholder="Masukkan password Admin"
-                        class="w-full rounded-xl border border-white/10 bg-[#111827] px-4 py-4 text-base text-white outline-none transition placeholder:text-gray-600 focus:border-red-500 focus:ring-2 focus:ring-red-500/20 sm:text-sm"
-                    >
+                    <div class="relative" data-password-wrapper>
+                        <input
+                            id="password"
+                            type="password"
+                            name="password"
+                            required
+                            autocomplete="current-password"
+                            placeholder="Masukkan password Admin"
+                            class="w-full rounded-xl border border-white/10 bg-[#111827] py-4 pl-4 pr-12 text-base text-white outline-none transition placeholder:text-gray-600 focus:border-red-500 focus:ring-2 focus:ring-red-500/20 sm:text-sm"
+                        >
+                        @include('partials.password-toggle-button')
+                    </div>
                 </div>
 
                 <label class="flex cursor-pointer items-center gap-3 text-sm text-gray-400">
@@ -127,5 +130,6 @@
         </p>
 
     </main>
+@include('partials.password-toggle-script')
 </body>
 </html>

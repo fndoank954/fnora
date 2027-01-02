@@ -170,16 +170,19 @@
                         Password
                     </label>
 
-                    <input
-                        id="password"
-                        type="password"
-                        name="password"
-                        required
-                        minlength="8"
-                        autocomplete="new-password"
-                        placeholder="Minimal 8 karakter"
-                        class="w-full min-w-0 rounded-xl border border-white/10 bg-[#111827] px-4 py-3.5 text-base text-white outline-none transition placeholder:text-gray-600 focus:border-red-500 focus:ring-2 focus:ring-red-500/20 sm:text-sm"
-                    >
+                    <div class="relative" data-password-wrapper>
+                        <input
+                            id="password"
+                            type="password"
+                            name="password"
+                            required
+                            minlength="8"
+                            autocomplete="new-password"
+                            placeholder="Minimal 8 karakter"
+                            class="w-full min-w-0 rounded-xl border border-white/10 bg-[#111827] py-3.5 pl-4 pr-12 text-base text-white outline-none transition placeholder:text-gray-600 focus:border-red-500 focus:ring-2 focus:ring-red-500/20 sm:text-sm"
+                        >
+                        @include('partials.password-toggle-button')
+                    </div>
                 </div>
 
                 <div>
@@ -187,16 +190,19 @@
                         Konfirmasi Password
                     </label>
 
-                    <input
-                        id="password_confirmation"
-                        type="password"
-                        name="password_confirmation"
-                        required
-                        minlength="8"
-                        autocomplete="new-password"
-                        placeholder="Ulangi password"
-                        class="w-full min-w-0 rounded-xl border border-white/10 bg-[#111827] px-4 py-3.5 text-base text-white outline-none transition placeholder:text-gray-600 focus:border-red-500 focus:ring-2 focus:ring-red-500/20 sm:text-sm"
-                    >
+                    <div class="relative" data-password-wrapper>
+                        <input
+                            id="password_confirmation"
+                            type="password"
+                            name="password_confirmation"
+                            required
+                            minlength="8"
+                            autocomplete="new-password"
+                            placeholder="Ulangi password"
+                            class="w-full min-w-0 rounded-xl border border-white/10 bg-[#111827] py-3.5 pl-4 pr-12 text-base text-white outline-none transition placeholder:text-gray-600 focus:border-red-500 focus:ring-2 focus:ring-red-500/20 sm:text-sm"
+                        >
+                        @include('partials.password-toggle-button')
+                    </div>
                 </div>
 
                 <button
@@ -224,5 +230,6 @@
     </main>
 
 </div>
+@include('partials.password-toggle-script')
 </body>
 </html>

@@ -23,5 +23,6 @@
 /ai-engine/venv
 _ide_helper.php
 Homestead.json
+*.pem
 Homestead.yaml
 Thumbs.db
