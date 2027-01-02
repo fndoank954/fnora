@@ -16,7 +16,10 @@ use App\Models\WeightClass;
 use App\Services\VideoAnalysisService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Process;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 
 class VideoAnalysisController extends Controller
 {
@@ -76,7 +79,7 @@ class VideoAnalysisController extends Controller
         return view('atlet.video-analysis.create', compact('martialArts', 'weightClasses'));
     }
 
-    public function store(Request $request)
+    public function store(Request $request, VideoAnalysisService $service)
     {
         $user = $request->user();
         abort_if($user->role !== 'atlet', 403);
@@ -89,15 +92,22 @@ class VideoAnalysisController extends Controller
             'athlete_weight' => ['required', 'numeric', 'min:20', 'max:300'],
             'opponent_weight' => ['nullable', 'numeric', 'min:20', 'max:300'],
             'match_date' => ['nullable', 'date'],
-            'round_count' => ['required', 'integer', 'min:1', 'max:12'],
-            'videos' => ['required', 'array', 'min:1', 'max:12'],
-            'videos.*' => ['required', 'file', 'mimes:mp4,mov,avi,mkv,webm', 'max:512000'],
+            'round_count' => ['required', 'integer', 'min:1', 'max:3'],
+            'input_method' => ['required', 'in:link,mp4'],
+            'video_links' => ['required_if:input_method,link', 'array', 'min:1', 'max:3'],
+            'video_links.*' => ['required_if:input_method,link', 'url', 'max:2000'],
+            'videos' => ['required_if:input_method,mp4', 'array', 'min:1', 'max:3'],
+            'videos.*' => ['required_if:input_method,mp4', 'file', 'mimes:mp4,mov,avi,mkv,webm', 'max:512000'],
             'markers_json' => ['nullable', 'string'],
         ], [
             'martial_art_id.required' => 'Pilih cabang bela diri.',
             'title.required' => 'Judul video / latihan wajib diisi.',
             'athlete_weight.required' => 'Berat badan atlet wajib diisi.',
-            'videos.required' => 'Unggah minimal 1 video ronde.',
+            'round_count.max' => 'Jumlah video maksimal 3 ronde.',
+            'input_method.required' => 'Pilih metode masukan video (Link Video atau Upload MP4).',
+            'video_links.required_if' => 'Masukkan minimal 1 link video ronde.',
+            'video_links.*.url' => 'Link video harus berupa URL yang valid (contoh: https://...).',
+            'videos.required_if' => 'Unggah minimal 1 file video MP4 ronde.',
             'videos.*.mimes' => 'Format video harus MP4, MOV, AVI, MKV, atau WEBM.',
         ]);
 
@@ -107,18 +117,50 @@ class VideoAnalysisController extends Controller
             $markers = [];
         }
 
+        // Validasi konten harus berupa video bela diri (bukan masak, vlog, game, olahraga lain, dll.)
+        $textToCheck = implode(' ', array_filter([
+            $validated['title'] ?? '',
+            implode(' ', $validated['video_links'] ?? []),
+            implode(' ', array_map(fn ($f) => $f->getClientOriginalName(), $request->file('videos', []))),
+            collect($markers)->map(fn ($m) => ($m['athlete_desc'] ?? '') . ' ' . ($m['opponent_desc'] ?? ''))->implode(' '),
+        ]));
+
+        if ($rejection = $this->detectNonMartialArtReason($textToCheck, $martialArt->name)) {
+            return back()
+                ->withInput()
+                ->withErrors(['title' => $rejection]);
+        }
+
         $firstMode = $markers[0]['mode'] ?? '1_orang';
         $analysisMode = in_array($firstMode, ['1_orang', '2_orang'], true) ? $firstMode : '1_orang';
+        $roundCount = (int) $validated['round_count'];
 
-        $analysis = DB::transaction(function () use ($request, $user, $validated, $martialArt, $markers, $analysisMode) {
-            $disciplineSlug = match (strtolower($martialArt->code)) {
-                'slt' => 'pencak_silat',
-                'mt' => 'muay_thai',
-                'tkd' => 'taekwondo',
-                'box' => 'boxing',
-                default => 'other',
-            };
+        $markedRounds = collect($markers)
+            ->filter(fn ($m) => is_array($m) && !empty($m['athlete_x']) && !empty($m['athlete_y']))
+            ->pluck('round')
+            ->map(fn ($r) => (int) $r)
+            ->unique();
 
+        if ($markedRounds->count() < $roundCount) {
+            return back()
+                ->withInput()
+                ->withErrors(['markers_json' => 'Harap tandai posisi atlet (dan lawan jika 2 orang) pada semua ronde sebelum memulai analisis.']);
+        }
+        $disciplineSlug = match (strtolower($martialArt->code)) {
+            'slt' => 'pencak_silat',
+            'mt' => 'muay_thai',
+            'tkd' => 'taekwondo',
+            'box' => 'boxing',
+            default => 'other',
+        };
+
+        // MODE MP4 & MODE LINK VIDEO:
+        // Keduanya menyimpan hasil analisis ke database & tampil di tabel (maksimal 10 riwayat per atlet).
+        // Untuk MP4: file video tidak disimpan permanen (dihapus langsung agar hemat penyimpanan).
+        // Untuk Link: file sementara dihapus setelah proses AI selesai, hanya link yang disimpan.
+        $isMp4Mode = $validated['input_method'] === 'mp4';
+
+        $analysis = DB::transaction(function () use ($request, $user, $validated, $martialArt, $markers, $analysisMode, $disciplineSlug, $isMp4Mode) {
             $match = MartialArtsMatch::create([
                 'owner_id' => $user->id,
                 'title' => trim($validated['title']),
@@ -151,34 +193,79 @@ class VideoAnalysisController extends Controller
             }
 
             $videoIds = [];
-            $roundFiles = $request->file('videos', []);
 
-            foreach (array_values($roundFiles) as $idx => $file) {
-                $roundNumber = $idx + 1;
-                $round = MatchRound::create([
-                    'match_id' => $match->id,
-                    'round_number' => $roundNumber,
-                    'name' => 'Ronde ' . $roundNumber,
-                    'status' => 'uploaded',
-                ]);
+            if ($isMp4Mode) {
+                $roundFiles = array_slice(array_values($request->file('videos', [])), 0, (int) $validated['round_count']);
+                foreach ($roundFiles as $idx => $file) {
+                    $roundNumber = $idx + 1;
+                    $round = MatchRound::create([
+                        'match_id' => $match->id,
+                        'round_number' => $roundNumber,
+                        'name' => 'Ronde ' . $roundNumber,
+                        'status' => 'uploaded',
+                    ]);
 
-                $storedPath = $file->store('match-videos/' . $match->id, 'local');
+                    $video = MatchVideo::create([
+                        'match_round_id' => $round->id,
+                        'video_order' => 1,
+                        'source_type' => 'mp4',
+                        'video_url' => null,
+                        'file_path' => null,
+                        'disk' => 'local',
+                        'original_filename' => $file->getClientOriginalName(),
+                        'video_mime' => $file->getClientMimeType(),
+                        'video_size' => $file->getSize(),
+                        'status' => 'uploaded',
+                    ]);
 
-                $video = MatchVideo::create([
-                    'match_round_id' => $round->id,
-                    'video_order' => 1,
-                    'file_path' => $storedPath,
-                    'disk' => 'local',
-                    'original_filename' => $file->getClientOriginalName(),
-                    'video_mime' => $file->getClientMimeType(),
-                    'video_size' => $file->getSize(),
-                    'status' => 'uploaded',
-                ]);
+                    $videoIds[] = $video->id;
+                }
+            } else {
+                $links = array_slice(array_values($validated['video_links'] ?? []), 0, (int) $validated['round_count']);
+                $tempTokens = array_values($request->input('temp_tokens', []));
 
-                $videoIds[] = $video->id;
+                foreach ($links as $idx => $link) {
+                    $roundNumber = $idx + 1;
+                    $round = MatchRound::create([
+                        'match_id' => $match->id,
+                        'round_number' => $roundNumber,
+                        'name' => 'Ronde ' . $roundNumber,
+                        'status' => 'uploaded',
+                    ]);
+
+                    $parsedPath = parse_url($link, PHP_URL_PATH);
+                    $labelName = $parsedPath ? basename($parsedPath) : 'Link Video Ronde ' . $roundNumber;
+                    if ($labelName === '' || $labelName === '/') {
+                        $labelName = 'Link Video Ronde ' . $roundNumber;
+                    }
+
+                    $tempPath = null;
+                    $token = $tempTokens[$idx] ?? null;
+                    if (is_string($token) && preg_match('/^[0-9a-fA-F\-]{36}$/', $token)) {
+                        $candidatePath = "temp-link-videos/{$user->id}_{$token}.mp4";
+                        if (Storage::disk('local')->exists($candidatePath)) {
+                            $tempPath = $candidatePath;
+                        }
+                    }
+
+                    $video = MatchVideo::create([
+                        'match_round_id' => $round->id,
+                        'video_order' => 1,
+                        'source_type' => 'link',
+                        'video_url' => trim($link),
+                        'file_path' => $tempPath,
+                        'disk' => 'local',
+                        'original_filename' => $labelName,
+                        'video_mime' => 'video/mp4',
+                        'video_size' => null,
+                        'status' => 'uploaded',
+                    ]);
+
+                    $videoIds[] = $video->id;
+                }
             }
 
-            return MatchAnalysis::create([
+            $created = MatchAnalysis::create([
                 'match_id' => $match->id,
                 'user_id' => $user->id,
                 'title' => trim($validated['title']),
@@ -195,13 +282,337 @@ class VideoAnalysisController extends Controller
                 'status' => 'proses',
                 'result_data' => null,
             ]);
+
+            // Jaga agar maksimal hanya 10 analisis terbaru yang disimpan per atlet
+            $excessIds = MatchAnalysis::where('user_id', $user->id)
+                ->orderByDesc('id')
+                ->skip(10)
+                ->take(100)
+                ->pluck('id');
+
+            if ($excessIds->isNotEmpty()) {
+                $excessAnalyses = MatchAnalysis::with('match.rounds.videos')->whereIn('id', $excessIds)->get();
+                foreach ($excessAnalyses as $old) {
+                    foreach ($old->match?->rounds ?? [] as $r) {
+                        foreach ($r->videos as $v) {
+                            if (!empty($v->file_path)) {
+                                Storage::disk($v->disk ?: 'local')->delete($v->file_path);
+                            }
+                        }
+                    }
+                    $oldMatch = $old->match;
+                    $old->delete();
+                    $oldMatch?->delete();
+                }
+            }
+
+            return $created;
         });
 
         ProcessVideoAnalysisJob::dispatch($analysis->id)->delay(now()->addSeconds(3));
 
+        $successMsg = $isMp4Mode
+            ? 'Video MP4 sedang diproses AI! Hasil analisis akan masuk ke tabel, sedangkan file videonya langsung dihapus permanen agar hemat penyimpanan.'
+            : 'Link video berhasil dikirim! AI sedang menganalisis video Anda (Status: Proses).';
+
         return redirect()
             ->route('video-analysis.index')
-            ->with('success', 'Video berhasil diunggah! AI sedang menganalisis video Anda secara menyeluruh (Status: Proses).');
+            ->with('success', $successMsg);
+    }
+
+    public function fetchLinkVideo(Request $request)
+    {
+        @set_time_limit(180);
+
+        $user = $request->user();
+        abort_if($user->role !== 'atlet', 403);
+
+        $validated = $request->validate([
+            'url' => ['required', 'url', 'max:2000'],
+            'martial_art_id' => ['nullable', 'integer', 'exists:martial_arts,id'],
+        ], [
+            'url.required' => 'Masukkan link video terlebih dahulu.',
+            'url.url' => 'Format link video tidak valid.',
+        ]);
+
+        $url = trim($validated['url']);
+        $disciplineName = !empty($validated['martial_art_id'])
+            ? MartialArt::find($validated['martial_art_id'])?->name
+            : null;
+
+        // Cek metadata judul dari oEmbed (YouTube/TikTok) & URL sebelum mengunduh
+        $videoTitle = $this->fetchRemoteVideoTitle($url);
+        $combinedMeta = trim($url . ' ' . ($videoTitle ?? ''));
+        if ($rejection = $this->detectNonMartialArtReason($combinedMeta, $disciplineName)) {
+            return response()->json(['message' => $rejection], 422);
+        }
+
+        $token = Str::uuid()->toString();
+        $relativePath = "temp-link-videos/{$user->id}_{$token}.mp4";
+        Storage::disk('local')->makeDirectory('temp-link-videos');
+        $absolutePath = Storage::disk('local')->path($relativePath);
+
+        $downloaded = false;
+        $lowerUrl = strtolower($url);
+        $isSocialPlatform = str_contains($lowerUrl, 'youtube.com')
+            || str_contains($lowerUrl, 'youtu.be')
+            || str_contains($lowerUrl, 'tiktok.com')
+            || str_contains($lowerUrl, 'instagram.com')
+            || str_contains($lowerUrl, 'facebook.com')
+            || str_contains($lowerUrl, 'fb.watch')
+            || str_contains($lowerUrl, 'vimeo.com');
+
+        // 1. Unduh langsung hanya jika bukan link platform sosial (link .mp4/.webm/.mov langsung)
+        if (!$isSocialPlatform) {
+            try {
+                $response = Http::timeout(45)->withOptions(['sink' => $absolutePath])->get($url);
+                $contentType = strtolower((string) $response->header('Content-Type'));
+                $isVideoContent = str_starts_with($contentType, 'video/')
+                    || str_contains($contentType, 'octet-stream')
+                    || preg_match('/\.(mp4|mov|webm|mkv|avi)(\?|$)/i', $url);
+
+                if ($response->successful() && $isVideoContent && file_exists($absolutePath) && filesize($absolutePath) > 1024) {
+                    $downloaded = true;
+                } else {
+                    @unlink($absolutePath);
+                }
+            } catch (\Throwable $e) {
+                @unlink($absolutePath);
+            }
+        }
+
+        // 2. Gunakan yt-dlp untuk YouTube, Shorts, TikTok, Instagram, dll. (1x proses sekaligus ambil judul)
+        $ytErrorDetail = null;
+        if (!$downloaded) {
+            $ytDlpCmd = $this->resolveYtDlpCommand();
+            if ($ytDlpCmd !== null) {
+                $extraFlags = ['--no-playlist', '--no-warnings'];
+                $nodeBin = 'C:\\Program Files\\nodejs\\node.exe';
+                if (file_exists($nodeBin)) {
+                    $extraFlags[] = '--js-runtimes';
+                    $extraFlags[] = 'node:' . $nodeBin;
+                    $extraFlags[] = '--remote-components';
+                    $extraFlags[] = 'ejs:github';
+                }
+                $ffmpegDir = 'D:\\ffmpeg-9.1-essentials_build\\bin';
+                if (is_dir($ffmpegDir)) {
+                    $extraFlags[] = '--ffmpeg-location';
+                    $extraFlags[] = $ffmpegDir;
+                }
+
+                try {
+                    $result = Process::timeout(120)->run(array_merge($ytDlpCmd, $extraFlags, [
+                        '--no-simulate',
+                        '--print',
+                        'title',
+                        '-f',
+                        'b[ext=mp4]/bv*[ext=mp4]+ba[ext=m4a]/b/best',
+                        '--merge-output-format',
+                        'mp4',
+                        '--max-filesize',
+                        '150M',
+                        '-o',
+                        $absolutePath,
+                        $url,
+                    ]));
+
+                    if ($result->successful() && file_exists($absolutePath) && filesize($absolutePath) > 1024) {
+                        $downloaded = true;
+                        $printedTitle = trim($result->output());
+                        if (!$videoTitle && $printedTitle !== '') {
+                            $videoTitle = strtok($printedTitle, "\r\n") ?: $printedTitle;
+                        }
+                        if ($videoTitle && ($rejection = $this->detectNonMartialArtReason($url . ' ' . $videoTitle, $disciplineName))) {
+                            @unlink($absolutePath);
+                            return response()->json(['message' => $rejection], 422);
+                        }
+                    } else {
+                        $ytErrorDetail = trim($result->errorOutput() ?: $result->output());
+                        @unlink($absolutePath);
+                    }
+                } catch (\Throwable $e) {
+                    $ytErrorDetail = $e->getMessage();
+                    @unlink($absolutePath);
+                }
+            }
+        }
+
+        // 3. Fallback khusus TikTok melalui TikWM API jika yt-dlp terkena 403 Forbidden
+        if (!$downloaded && str_contains($lowerUrl, 'tiktok.com')) {
+            $tikResult = $this->downloadTikTokViaApi($url, $absolutePath, $disciplineName);
+            if ($tikResult['rejected'] ?? false) {
+                return response()->json(['message' => $tikResult['message']], 422);
+            }
+            if ($tikResult['downloaded'] ?? false) {
+                $downloaded = true;
+                if (!$videoTitle && !empty($tikResult['title'])) {
+                    $videoTitle = $tikResult['title'];
+                }
+            }
+        }
+
+        if (!$downloaded) {
+            $reason = 'Video dari link tersebut gagal diunduh. Pastikan link bersifat publik (YouTube, TikTok, Instagram, atau link MP4 langsung) dan tidak dikunci/privat.';
+            if ($ytErrorDetail && str_contains($ytErrorDetail, 'This video is unavailable')) {
+                $reason = 'Video dari link tersebut tidak tersedia atau sudah dihapus/diprivat oleh pemiliknya.';
+            } elseif ($ytErrorDetail && (str_contains($ytErrorDetail, 'Private video') || str_contains($ytErrorDetail, 'login'))) {
+                $reason = 'Video bersifat privat atau membutuhkan login sehingga tidak bisa diakses.';
+            } elseif ($ytErrorDetail && config('app.debug')) {
+                $reason .= ' (' . Str::limit($ytErrorDetail, 160) . ')';
+            }
+
+            return response()->json(['message' => $reason], 422);
+        }
+
+        return response()->json([
+            'token' => $token,
+            'preview_url' => route('video-analysis.temp-preview', $token),
+            'filename' => $videoTitle ?: (basename((string) parse_url($url, PHP_URL_PATH)) ?: 'video-link.mp4'),
+        ]);
+    }
+
+    private function resolveYtDlpCommand(): ?array
+    {
+        $candidates = [
+            storage_path('app/yt-dlp.exe'),
+            'C:\\Users\\user\\AppData\\Local\\Programs\\Python\\Python312\\Scripts\\yt-dlp.exe',
+            'yt-dlp',
+        ];
+
+        foreach ($candidates as $bin) {
+            if ((str_contains($bin, '\\') || str_contains($bin, '/')) && file_exists($bin)) {
+                return [$bin];
+            }
+        }
+
+        try {
+            $check = Process::timeout(5)->run(['yt-dlp', '--version']);
+            if ($check->successful()) {
+                return ['yt-dlp'];
+            }
+        } catch (\Throwable $e) {
+        }
+
+        $pythonBin = 'C:\\Users\\user\\AppData\\Local\\Programs\\Python\\Python312\\python.exe';
+        if (file_exists($pythonBin)) {
+            return [$pythonBin, '-m', 'yt_dlp'];
+        }
+
+        return null;
+    }
+
+    private function downloadTikTokViaApi(string $url, string $absolutePath, ?string $disciplineName): array
+    {
+        try {
+            $res = Http::timeout(20)->get('https://www.tikwm.com/api/', [
+                'url' => $url,
+            ]);
+
+            if (!$res->successful() || (int) $res->json('code', -1) !== 0) {
+                return ['downloaded' => false];
+            }
+
+            $data = $res->json('data', []);
+            $title = is_string($data['title'] ?? null) ? trim($data['title']) : '';
+
+            if ($title !== '' && ($rejection = $this->detectNonMartialArtReason($url . ' ' . $title, $disciplineName))) {
+                return ['downloaded' => false, 'rejected' => true, 'message' => $rejection];
+            }
+
+            $playUrl = $data['play'] ?? $data['wmplay'] ?? null;
+            if (!is_string($playUrl) || $playUrl === '') {
+                return ['downloaded' => false];
+            }
+
+            $dl = Http::timeout(60)->withOptions(['sink' => $absolutePath])->get($playUrl);
+            if ($dl->successful() && file_exists($absolutePath) && filesize($absolutePath) > 1024) {
+                return ['downloaded' => true, 'title' => $title];
+            }
+
+            @unlink($absolutePath);
+        } catch (\Throwable $e) {
+            @unlink($absolutePath);
+        }
+
+        return ['downloaded' => false];
+    }
+
+    private function fetchRemoteVideoTitle(string $url): ?string
+    {
+        $lower = strtolower($url);
+        try {
+            if (str_contains($lower, 'youtube.com') || str_contains($lower, 'youtu.be')) {
+                $res = Http::timeout(8)->get('https://www.youtube.com/oembed', [
+                    'url' => $url,
+                    'format' => 'json',
+                ]);
+                if ($res->successful() && is_string($res->json('title'))) {
+                    return $res->json('title');
+                }
+            } elseif (str_contains($lower, 'tiktok.com')) {
+                $res = Http::timeout(8)->get('https://www.tiktok.com/oembed', [
+                    'url' => $url,
+                ]);
+                if ($res->successful() && is_string($res->json('title'))) {
+                    return $res->json('title');
+                }
+            }
+        } catch (\Throwable $e) {
+        }
+
+        return null;
+    }
+
+    private function detectNonMartialArtReason(string $text, ?string $disciplineName = null): ?string
+    {
+        $lower = mb_strtolower($text);
+        if (trim($lower) === '') {
+            return null;
+        }
+
+        $martialArtKeywords = [
+            'pencak silat', 'silat', 'muay thai', 'muaythai', 'taekwondo', 'boxing', 'tinju',
+            'beladiri', 'bela diri', 'martial art', 'sparring', 'tanding', 'tarung', 'karate',
+            'mma', 'ufc', 'kickboxing', 'judo', 'wushu', 'kungfu', 'kempo', 'tarung derajat',
+            'tendangan', 'pukulan', 'jab', 'hook', 'uppercut', 'roundhouse', 'pesilat', 'petinju',
+        ];
+
+        foreach ($martialArtKeywords as $kw) {
+            if (str_contains($lower, $kw)) {
+                return null;
+            }
+        }
+
+        $nonMartialKeywords = [
+            'masak', 'memasak', 'resep', 'kuliner', 'mukbang', 'dapur', 'goreng', 'tumis',
+            'panggang', 'nasi goreng', 'soto', 'bakso', 'cooking', 'recipe', 'kitchen', 'baking',
+            'gaming', 'mobile legends', 'free fire', 'pubg', 'valorant', 'minecraft',
+            'karaoke', 'cover lagu', 'unboxing', 'makeup', 'skincare', 'tutorial hijab',
+            'sepak bola', 'futsal', 'basket', 'badminton', 'bulutangkis', 'mancing', 'prank',
+        ];
+
+        foreach ($nonMartialKeywords as $bad) {
+            if (str_contains($lower, $bad)) {
+                $branchNote = $disciplineName ? " ({$disciplineName})" : '';
+                return "Tidak bisa dianalisis karena bukan bela diri. Pastikan video yang dikirim benar-benar tentang bela diri{$branchNote} sesuai pilihan yang ada.";
+            }
+        }
+
+        return null;
+    }
+
+    public function tempPreviewVideo(Request $request, string $token)
+    {
+        $user = $request->user();
+        abort_if($user->role !== 'atlet', 403);
+
+        $relativePath = "temp-link-videos/{$user->id}_{$token}.mp4";
+        abort_unless(Storage::disk('local')->exists($relativePath), 404);
+
+        return response()->file(Storage::disk('local')->path($relativePath), [
+            'Content-Type' => 'video/mp4',
+            'Cache-Control' => 'private, no-store',
+        ]);
     }
 
     public function checkStatus(Request $request, VideoAnalysisService $service)
@@ -374,8 +785,12 @@ class VideoAnalysisController extends Controller
 
         abort_if(!$video, 404);
 
+        if ($video->source_type === 'link' && !empty($video->video_url)) {
+            return redirect()->away($video->video_url);
+        }
+
         $disk = Storage::disk($video->disk);
-        abort_unless($disk->exists($video->file_path), 404);
+        abort_unless($video->file_path && $disk->exists($video->file_path), 404);
 
         $stream = $disk->readStream($video->file_path);
         abort_if(!is_resource($stream), 404);

@@ -1,0 +1,24 @@
+<?php
+
+use Illuminate\Database\Migrations\Migration;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\Schema;
+
+return new class extends Migration
+{
+    public function up(): void
+    {
+        Schema::table('match_videos', function (Blueprint $table) {
+            $table->string('source_type', 20)->default('link')->after('video_order');
+            $table->text('video_url')->nullable()->after('source_type');
+            $table->string('file_path')->nullable()->change();
+        });
+    }
+
+    public function down(): void
+    {
+        Schema::table('match_videos', function (Blueprint $table) {
+            $table->dropColumn(['source_type', 'video_url']);
+        });
+    }
+};

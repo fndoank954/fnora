@@ -240,6 +240,7 @@
         @endif
 
         @php
+            $isEphemeral = $isEphemeral ?? false;
             $videos = $analysis->match?->rounds?->flatMap(fn ($r) => $r->videos) ?? collect();
             $firstVideo = $videos->first();
             $scores = $analysis->result_data['scores'] ?? [];
@@ -253,18 +254,28 @@
             $equipmentContext = $analysis->result_data['equipment_context'] ?? null;
             $roundsAnalysis = $analysis->result_data['rounds_analysis'] ?? [];
             $roundsCollection = $analysis->match?->rounds?->sortBy('round_number')->values() ?? collect();
-            $roundsPayload = $roundsCollection->map(function ($round) use ($analysis, $roundsAnalysis, $scores) {
+            $roundsPayload = $roundsCollection->map(function ($round) use ($analysis, $roundsAnalysis, $scores, $isEphemeral) {
                 $rVideo = $round->videos->first();
                 $rNum = (int) $round->round_number;
                 $rData = $roundsAnalysis[$rNum] ?? $roundsAnalysis[(string) $rNum] ?? null;
+                $videoUrl = null;
+                if ($rVideo) {
+                    if (($rVideo->source_type ?? null) === 'link' && !empty($rVideo->video_url)) {
+                        $videoUrl = $rVideo->video_url;
+                    } elseif (!$isEphemeral && $analysis->match_id && !empty($rVideo->file_path)) {
+                        $videoUrl = route('video-analysis.stream', [$analysis->match_id, $rVideo->id]);
+                    }
+                }
                 return [
                     'round_number' => $rNum,
-                    'video_url' => $rVideo ? route('video-analysis.stream', [$analysis->match_id, $rVideo->id]) : null,
+                    'video_url' => $videoUrl,
+                    'source_type' => $rVideo->source_type ?? 'file',
                     'video_mime' => $rVideo?->video_mime ?: 'video/mp4',
                     'filename' => $rVideo?->original_filename ?? '-',
                     'analysis' => $rData ?? [
                         'round_number' => $rNum,
                         'scores' => $scores,
+                        'kesimpulan' => $analysis->result_data['summary']['kesimpulan'] ?? '-',
                         'ringkasan' => $analysis->result_data['summary']['kesimpulan'] ?? '-',
                         'kelebihan' => $analysis->result_data['summary']['kelebihan'] ?? '-',
                         'kekurangan' => $analysis->result_data['summary']['kekurangan'] ?? '-',
@@ -274,7 +285,26 @@
                     ],
                 ];
             })->values();
+            $firstVideoUrl = $roundsPayload->first()['video_url'] ?? null;
         @endphp
+
+        @if ($isEphemeral)
+            <div id="ephemeralProcessingBox" class="card" style="text-align:center;padding:36px 24px;">
+                <div style="font-size:13px;font-weight:700;color:#b7791f;background:#fff4e5;display:inline-block;padding:5px 14px;border-radius:999px;margin-bottom:12px;">
+                    Status: Proses Analisis AI...
+                </div>
+                <h2 style="margin:0 0 8px;font-size:18px;">AI Sedang Menganalisis Video MP4 Anda</h2>
+                <p style="margin:0;font-size:13px;color:#64748b;">
+                    Mohon tunggu sebentar. Hasil analisis per ronde dan kesimpulan akan langsung muncul tanpa disimpan ke database.
+                </p>
+            </div>
+
+            <div id="ephemeralNotice" class="info-box" style="display:none;margin-top:16px;background:#eff6ff;border-color:#bfdbfe;color:#1e40af;">
+                <strong>Mode Upload MP4 (Sementara):</strong> Video dan hasil analisis ini ditampilkan langsung setelah proses AI selesai dan <strong>tidak disimpan ke database</strong>.
+            </div>
+        @endif
+
+        <div id="analysisResultContainer" style="{{ $isEphemeral ? 'display:none;' : '' }}">
 
         {{-- VIDEO PLAYER --}}
         <section class="card">
@@ -286,8 +316,8 @@
                         ({{ ucfirst($analysis->skill_level) }})
                         · {{ $videos->count() }} Ronde
                         @if ($analysis->martialArt) · {{ $analysis->martialArt->name }} @endif
-                        @if ($firstVideo)
-                            · <a id="openVideoLink" href="{{ route('video-analysis.stream', [$analysis->match_id, $firstVideo->id]) }}" target="_blank" style="color:#101827;font-weight:700;">Buka Link Video</a>
+                        @if ($firstVideoUrl)
+                            · <a id="openVideoLink" href="{{ $firstVideoUrl }}" target="_blank" style="color:#101827;font-weight:700;">Buka Link Video</a>
                         @endif
                     </div>
                 </div>
@@ -307,11 +337,32 @@
                 </div>
             @endif
 
-            @if ($firstVideo)
+            @php
+                $firstSourceType = $roundsPayload->first()['source_type'] ?? 'file';
+            @endphp
+
+            @if ($firstSourceType === 'link' && $firstVideoUrl)
+                <div id="linkOnlyBox" class="info-box" style="margin-bottom:12px;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+                    <div style="min-width:0;flex:1;">
+                        <strong>Link Video Ronde <span id="linkRoundNum">1</span>:</strong>
+                        <div id="linkUrlDisplay" style="word-break:break-all;color:#475569;margin-top:2px;">{{ $firstVideoUrl }}</div>
+                        <div style="font-size:11px;color:#64748b;margin-top:4px;">Video sementara telah dihapus permanen setelah analisis AI selesai; hanya link sumber yang disimpan.</div>
+                    </div>
+                    <a id="linkOpenBtn" href="{{ $firstVideoUrl }}" target="_blank" rel="noopener noreferrer" class="btn-dark" style="text-decoration:none;">Buka Link Video</a>
+                </div>
+            @elseif ($firstSourceType === 'mp4' && !$firstVideoUrl)
+                <div class="info-box" style="margin-bottom:12px;">
+                    <strong>Mode Upload MP4:</strong> File video MP4 telah dihapus permanen setelah analisis AI selesai untuk menghemat penyimpanan. Seluruh skor, kesimpulan per ronde, dan catatan evaluasi tetap tersimpan.
+                </div>
+            @elseif ($firstVideoUrl)
                 <video id="mainAnalysisPlayer" controls style="width:100%;max-height:420px;background:#0b0f19;border-radius:10px;">
-                    <source src="{{ route('video-analysis.stream', [$analysis->match_id, $firstVideo->id]) }}" type="{{ $firstVideo->video_mime ?: 'video/mp4' }}">
+                    <source src="{{ $firstVideoUrl }}" type="{{ $firstVideo?->video_mime ?: 'video/mp4' }}">
                     Browser Anda tidak mendukung pemutar video HTML5.
                 </video>
+            @elseif ($isEphemeral)
+                <div class="info-box" style="margin-bottom:12px;">
+                    Video MP4 lokal sudah selesai diproses AI secara langsung (tidak diunggah ke penyimpanan permanen).
+                </div>
             @endif
 
             <div id="roundAnalysisPanel" class="round-analysis-box" style="{{ $roundsPayload->isEmpty() ? 'display:none;' : '' }}">
@@ -337,6 +388,7 @@
         </section>
 
         {{-- KOMENTAR & EVALUASI COACH --}}
+        @if (!$isEphemeral)
         <section class="card">
             <h2 style="margin:0 0 4px;font-size:16px;">Komentar & Evaluasi Coach</h2>
             <p style="margin:0 0 16px;color:#7b8796;font-size:12px;">
@@ -377,6 +429,7 @@
                 <p style="margin:0;font-size:13px;color:#7b8796;">Belum ada komentar pada video ini.</p>
             @endforelse
         </section>
+        @endif
 
         @if ($isTwoPerson)
             <div class="person-tabs">
@@ -634,10 +687,22 @@
                 </section>
             </div>
         @endif
+        </div>
     </main>
 </div>
 
 <script>
+    @if ($isEphemeral)
+    setTimeout(() => {
+        const proc = document.getElementById('ephemeralProcessingBox');
+        const notice = document.getElementById('ephemeralNotice');
+        const res = document.getElementById('analysisResultContainer');
+        if (proc) proc.style.display = 'none';
+        if (notice) notice.style.display = 'block';
+        if (res) res.style.display = 'block';
+    }, 2000);
+    @endif
+
     const roundsData = @json($roundsPayload);
 
     function seekVideo(seconds) {
@@ -690,6 +755,9 @@
         `).join('');
 
         let html = `
+            <div class="info-box" style="margin-top:0;margin-bottom:10px;background:#eef2ff;border-color:#c7d2fe;color:#1e1b4b;">
+                <strong>Kesimpulan Ronde ${roundItem.round_number}:</strong> ${a.kesimpulan ?? a.ringkasan ?? '-'}
+            </div>
             <p style="margin:0 0 6px;"><strong>Ringkasan Ronde ${roundItem.round_number}:</strong> ${a.ringkasan ?? '-'}</p>
             <p style="margin:0 0 6px;"><strong>Kelebihan:</strong> ${a.kelebihan ?? '-'}</p>
             <p style="margin:0 0 6px;"><strong>Perlu Diperbaiki:</strong> ${a.kekurangan ?? '-'}</p>
@@ -723,7 +791,20 @@
             openLink.href = item.video_url;
         }
 
-        if (item.video_url) {
+        const linkOpenBtn = document.getElementById('linkOpenBtn');
+        const linkUrlDisplay = document.getElementById('linkUrlDisplay');
+        const linkRoundNum = document.getElementById('linkRoundNum');
+        if (linkOpenBtn && item.video_url) {
+            linkOpenBtn.href = item.video_url;
+        }
+        if (linkUrlDisplay && item.video_url) {
+            linkUrlDisplay.textContent = item.video_url;
+        }
+        if (linkRoundNum) {
+            linkRoundNum.textContent = item.round_number;
+        }
+
+        if (item.video_url && item.source_type !== 'link') {
             const player = document.getElementById('mainAnalysisPlayer');
             if (player && player.currentSrc !== item.video_url) {
                 switchRoundVideo(item.video_url);

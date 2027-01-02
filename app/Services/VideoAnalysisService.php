@@ -5,11 +5,37 @@ namespace App\Services;
 use App\Http\Controllers\VideoAnalysisController;
 use App\Models\MatchAnalysis;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 
 class VideoAnalysisService
 {
     /**
+     * Hasilkan payload analisis lengkap secara in-memory (tanpa menyimpan ke database).
+     */
+    public function buildPayload(
+        string $disciplineSlug,
+        string $disciplineName,
+        string $skillLevel,
+        string $mode,
+        int $roundsCount,
+        array $markers = []
+    ): array {
+        $controller = app(VideoAnalysisController::class);
+
+        $payload = $controller->generateAnalysisPayload(
+            $disciplineSlug,
+            $disciplineName,
+            $skillLevel,
+            $mode,
+            $roundsCount
+        );
+
+        return $this->enrichWithRoundAnalyses($payload, $markers, $mode, $roundsCount, $disciplineName);
+    }
+
+    /**
      * Proses analisis video secara menyeluruh dan ubah status menjadi selesai.
+     * Jika ada file sementara dari proses pengambilan link video, file dihapus sehingga hanya link yang tersimpan.
      */
     public function process(MatchAnalysis $analysis): void
     {
@@ -30,17 +56,16 @@ class VideoAnalysisService
         };
 
         $roundsCount = max(1, count($analysis->selected_video_ids ?? []));
-        $controller = app(VideoAnalysisController::class);
+        $markers = is_array($analysis->round_markers) ? $analysis->round_markers : [];
 
-        $payload = $controller->generateAnalysisPayload(
+        $payload = $this->buildPayload(
             $disciplineSlug,
             $disciplineName,
             $analysis->skill_level ?? 'menengah',
             $analysis->analysis_mode ?? '1_orang',
-            $roundsCount
+            $roundsCount,
+            $markers
         );
-
-        $payload = $this->enrichWithRoundAnalyses($payload, $analysis, $roundsCount, $disciplineName);
 
         DB::transaction(function () use ($analysis, $payload) {
             $updated = MatchAnalysis::where('id', $analysis->id)
@@ -54,13 +79,28 @@ class VideoAnalysisService
                 $analysis->match->update(['status' => 'selesai']);
             }
         });
+
+        // Hapus file sementara jika video bersumber dari link sehingga hanya link yang tersimpan
+        foreach ($analysis->match?->rounds ?? [] as $round) {
+            foreach ($round->videos as $video) {
+                if ($video->source_type === 'link' && !empty($video->file_path)) {
+                    Storage::disk($video->disk ?: 'local')->delete($video->file_path);
+                    $video->update(['file_path' => null]);
+                }
+            }
+        }
     }
 
     /**
      * Tambahkan analisis mendalam per ronde serta metrik tambahan.
      */
-    private function enrichWithRoundAnalyses(array $payload, MatchAnalysis $analysis, int $roundsCount, string $disciplineName): array
-    {
+    private function enrichWithRoundAnalyses(
+        array $payload,
+        array $markers,
+        string $analysisMode,
+        int $roundsCount,
+        string $disciplineName
+    ): array {
         $baseScores = $payload['scores'] ?? [];
         $baseTech = (float) ($baseScores['teknik'] ?? 80);
         $baseStep = (float) ($baseScores['step'] ?? 79);
@@ -75,8 +115,7 @@ class VideoAnalysisService
         $payload['scores']['stabilitas_stamina'] = round(max(65, $baseCardio - max(0, ($roundsCount - 3) * 0.6)), 1);
 
         $roundsAnalysis = [];
-        $markers = is_array($analysis->round_markers) ? $analysis->round_markers : [];
-        $isTwoPerson = ($analysis->analysis_mode ?? '1_orang') === '2_orang';
+        $isTwoPerson = $analysisMode === '2_orang';
 
         for ($r = 1; $r <= $roundsCount; $r++) {
             $fatigueDrop = ($r - 1) * 0.9;
@@ -95,29 +134,31 @@ class VideoAnalysisService
             $descLawan = is_array($markerInfo) ? ($markerInfo['desc_lawan'] ?? '') : '';
 
             $phaseFocus = match (true) {
-                $r === 1 => 'Adaptasi jarak, pembacaan ritme, dan pembukaan kombinasi awal',
-                $r <= 3 => 'Eksekusi taktik inti, variasi serangan, dan kontrol sudut arena',
-                $r <= 6 => 'Manajemen stamina menengah, disiplin guard, dan antisipasi counter',
-                default => 'Ketahanan fase akhir, efisiensi gerak, dan pengamanan poin',
+                $r === 1 => 'pembacaan jarak, tempo awal, dan pukulan/tendangan pembuka',
+                $r <= 3 => 'variasi serangan, kontrol sudut, dan transisi bertahan',
+                $r <= 6 => 'pengaturan napas, disiplin guard, dan serangan balik',
+                default => 'efisiensi tenaga di menit akhir dan pengamanan poin',
             };
 
-            $roundSummary = "Ronde {$r} ({$disciplineName}): Fokus pada {$phaseFocus}. "
-                . "Nilai teknik ronde ini {$rTech} dengan stabilitas footwork {$rStep} dan daya tahan cardio {$rCardio}. "
-                . ($descKamu ? "Penanda atlet ({$descKamu}) terpantau konsisten sepanjang ronde." : "Postur dan koordinasi gerak terdeteksi cukup terjaga.");
+            $roundSummary = "Di Ronde {$r} ({$disciplineName}), fokus utama ada pada {$phaseFocus}. "
+                . "Nilai teknik tercatat {$rTech}, footwork {$rStep}, dan cardio {$rCardio}. "
+                . ($descKamu ? "Posisi Anda ({$descKamu}) cukup konsisten sepanjang ronde." : "Postur dan koordinasi gerak terjaga dengan baik.");
 
             $kelebihan = match (true) {
-                $r === 1 => "Eksekusi pembuka di Ronde 1 sangat terukur ({$seranganMasuk} serangan bersih masuk) dengan kuda-kuda dan keseimbangan ({$rBalance}) yang solid.",
-                $r % 2 === 0 => "Transisi serangan ke pertahanan di Ronde {$r} lebih rapat dengan {$pertahananBerhasil} blok/hindaran berhasil serta kontrol jarak yang efektif.",
-                default => "Kecepatan kombinasi ({$rSpeed}) dan akurasi serangan di Ronde {$r} mampu menekan tempo lawan.",
+                $r === 1 => "Pembukaan Ronde 1 berjalan rapi. Ada {$seranganMasuk} serangan bersih yang masuk dengan kuda-kuda dan keseimbangan ({$rBalance}) yang kuat.",
+                $r % 2 === 0 => "Transisi dari menyerang ke bertahan di Ronde {$r} lebih cepat. {$pertahananBerhasil} blok dan hindaran berhasil menutup serangan lawan.",
+                default => "Kecepatan kombinasi ({$rSpeed}) di Ronde {$r} cukup menekan. Lawan kesulitan membaca arah serangan Anda.",
             };
 
             $kekurangan = match (true) {
-                $r >= 4 => "Memasuki Ronde {$r}, penurunan stamina ({$rCardio}) mulai memengaruhi kecepatan kembali ke posisi guard setelah kombinasi.",
-                $r % 2 === 0 => "Pada Ronde {$r}, beberapa kali masih terlihat celah saat keluar dari jarak dekat dan langkah mundur cenderung lurus.",
-                default => "Pada Ronde {$r}, variasi sudut serang masih perlu diperkaya agar tidak mudah dibaca lawan.",
+                $r >= 4 => "Memasuki Ronde {$r}, stamina mulai turun ({$rCardio}). Tangan kadang terlambat naik ke posisi guard setelah kombinasi.",
+                $r % 2 === 0 => "Di Ronde {$r}, masih ada celah saat keluar dari jarak rapat. Langkah mundur cenderung lurus ke belakang.",
+                default => "Variasi sudut serang di Ronde {$r} masih monoton. Coba ubah arah langkah agar tidak mudah ditebak.",
             };
 
-            $rekomendasi = "Latihan khusus pasca-Ronde {$r}: lakukan drill interval 3x2 menit untuk menjaga guard tetap tinggi saat lelah serta footwork pivot keluar sudut.";
+            $rekomendasi = "Untuk Ronde {$r}, latih interval 3x2 menit dengan fokus menarik guard secepat mungkin setelah memukul atau menendang, lalu geser sudut keluar.";
+
+            $kesimpulanRonde = "Ronde {$r} berjalan solid dengan {$seranganMasuk} serangan masuk (teknik {$rTech}, footwork {$rStep}). Pertahankan posisi guard di akhir ronde agar tidak kecolongan serangan balik.";
 
             $momenKunci = [
                 [
@@ -163,6 +204,7 @@ class VideoAnalysisService
                     'serangan_masuk' => $seranganMasuk,
                     'pertahanan_berhasil' => $pertahananBerhasil,
                 ],
+                'kesimpulan' => $kesimpulanRonde,
                 'ringkasan' => $roundSummary,
                 'kelebihan' => $kelebihan,
                 'kekurangan' => $kekurangan,

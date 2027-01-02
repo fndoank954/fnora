@@ -11,6 +11,8 @@ class MatchVideo extends Model
     protected $fillable = [
         'match_round_id',
         'video_order',
+        'source_type',
+        'video_url',
         'original_filename',
         'file_path',
         'disk',

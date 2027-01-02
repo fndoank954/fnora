@@ -129,6 +129,11 @@ Route::middleware('auth')->group(function () {
     // Analisis Video (Atlet & Coach)
     Route::get('/analisis-video', [VideoAnalysisController::class, 'index'])->name('video-analysis.index');
     Route::get('/analisis-video/status', [VideoAnalysisController::class, 'checkStatus'])->name('video-analysis.status');
+    Route::get('/analisis-video/fetch-link', fn () => redirect()->route('video-analysis.create'));
+    Route::post('/analisis-video/fetch-link', [VideoAnalysisController::class, 'fetchLinkVideo'])->name('video-analysis.fetch-link');
+    Route::get('/analisis-video/temp-preview/{token}', [VideoAnalysisController::class, 'tempPreviewVideo'])
+        ->where('token', '[0-9a-fA-F\-]{36}')
+        ->name('video-analysis.temp-preview');
     Route::get('/analisis-video/create', [VideoAnalysisController::class, 'create'])->name('video-analysis.create');
     Route::post('/analisis-video', [VideoAnalysisController::class, 'store'])->name('video-analysis.store');
     Route::get('/analisis-video/atlet/{athlete}', [VideoAnalysisController::class, 'athleteVideos'])->whereNumber('athlete')->name('video-analysis.athlete');

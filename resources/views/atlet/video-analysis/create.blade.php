@@ -162,7 +162,7 @@
             <div>
                 <div class="page-label">ANALISIS VIDEO</div>
                 <h1 class="page-title">Create & Analisis Video Pertandingan</h1>
-                <p class="page-description">Isi data pertandingan dan video per ronde untuk langsung diproses analisis AI.</p>
+                <p class="page-description">Isi data pertandingan dan masukan video per ronde (Link Video atau Upload MP4) untuk diproses analisis AI.</p>
             </div>
             <a href="{{ route('video-analysis.index') }}" class="btn-outline">Kembali ke Tabel</a>
         </div>
@@ -179,13 +179,17 @@
 
         <section class="card">
             <h2 style="margin:0 0 4px;font-size:16px;">Kirim Video Pertandingan untuk Analisis AI</h2>
-            <p style="margin:0 0 14px;color:#7b8796;font-size:12px;">Pilih cabang bela diri, kelas tanding, dan jumlah ronde (1 s.d. 12 ronde). Setiap ronde menerima 1 video untuk dianalisis.</p>
+            <p style="margin:0 0 14px;color:#7b8796;font-size:12px;">Pilih cabang bela diri, kelas tanding, dan jumlah ronde (maksimal 3 ronde). Setiap ronde menerima 1 video untuk dianalisis.</p>
 
             <div class="guide-box">
                 <strong>Petunjuk Pengisian Analisis Video:</strong><br>
-                1. Lengkapi data pertandingan, berat badan, dan pilih <strong>Jumlah Ronde</strong> (maksimal 12 ronde).<br>
-                2. Unggah video untuk setiap ronde, lalu gunakan tombol <strong>Tandai Atlet</strong> agar AI fokus pada posisi Anda (atau Anda &amp; Lawan).<br>
-                3. Klik <strong>Mulai Analisis Video</strong>. Anda akan diarahkan ke tabel dengan status <strong>Proses</strong> hingga AI selesai menganalisis.
+                1. Lengkapi data pertandingan, berat badan, dan pilih <strong>Jumlah Ronde</strong> (maksimal <strong>3 ronde</strong>).<br>
+                2. Pilih metode <strong>Masukan Video Per Ronde</strong>:
+                <ul style="margin:4px 0 4px 18px;padding:0;">
+                    <li><strong>Link Video:</strong> Video diambil AI untuk diproses, lalu video dihapus permanen dan <strong>hanya link</strong> serta hasilnya yang disimpan di database (maksimal 10 riwayat).</li>
+                    <li><strong>Upload MP4:</strong> Video diproses AI dan hasil analisisnya <strong>masuk tabel</strong>, sedangkan file videonya langsung dihapus permanen agar hemat penyimpanan.</li>
+                </ul>
+                3. Klik <strong>Mulai Analisis Video</strong> untuk memulai proses AI.
             </div>
 
             <form action="{{ route('video-analysis.store') }}" method="POST" enctype="multipart/form-data" id="analysisCreateForm">
@@ -247,9 +251,9 @@
                     </div>
 
                     <div class="form-group">
-                        <label>Jumlah Ronde / Video (Maksimal 12 Ronde)</label>
+                        <label>Jumlah Ronde / Video (Maksimal 3 Ronde)</label>
                         <select name="round_count" id="roundCountSelect" onchange="renderRoundInputs()">
-                            @for ($r = 1; $r <= 12; $r++)
+                            @for ($r = 1; $r <= 3; $r++)
                                 <option value="{{ $r }}" {{ old('round_count', 1) == $r ? 'selected' : '' }}>
                                     {{ $r }} Ronde ({{ $r }} Video - Analisis & Kesimpulan {{ $r }} Video)
                                 </option>
@@ -259,16 +263,33 @@
                 </div>
 
                 <div style="margin-top:8px;">
+                    <div style="margin-bottom:12px;">
+                        <label style="display:block;font-size:13px;font-weight:700;margin-bottom:8px;">Metode Masukan Video</label>
+                        <div style="display:flex;gap:12px;flex-wrap:wrap;">
+                            <label style="display:flex;align-items:center;gap:8px;padding:10px 14px;border:1px solid #dce1e8;border-radius:10px;cursor:pointer;font-size:13px;font-weight:700;">
+                                <input type="radio" name="input_method" value="link" {{ old('input_method', 'link') === 'link' ? 'checked' : '' }} onchange="onInputMethodChange()">
+                                <span>🔗 Link Video (Simpan Link ke Database)</span>
+                            </label>
+                            <label style="display:flex;align-items:center;gap:8px;padding:10px 14px;border:1px solid #dce1e8;border-radius:10px;cursor:pointer;font-size:13px;font-weight:700;">
+                                <input type="radio" name="input_method" value="mp4" {{ old('input_method') === 'mp4' ? 'checked' : '' }} onchange="onInputMethodChange()">
+                                <span>🎬 Upload MP4 (Hasil Masuk Tabel, File Video Dihapus)</span>
+                            </label>
+                        </div>
+                    </div>
+
                     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
-                        <label style="font-size:13px;font-weight:700;">Input Video Per Ronde</label>
+                        <label style="font-size:13px;font-weight:700;">Masukan Video Per Ronde</label>
                         <span id="roundSummaryLabel" style="font-size:12px;color:#7b8796;">1 Video Dianalisis</span>
                     </div>
                     <div id="roundsContainer"></div>
                 </div>
 
-                <div style="display:flex;gap:12px;margin-top:22px;">
-                    <button type="submit" class="btn-dark">Mulai Analisis Video</button>
+                <div style="display:flex;gap:12px;margin-top:22px;align-items:center;flex-wrap:wrap;">
+                    <button type="submit" id="startAnalysisBtn" class="btn-dark" disabled style="opacity:0.5;cursor:not-allowed;">Mulai Analisis Video</button>
                     <a href="{{ route('video-analysis.index') }}" class="btn-outline" style="padding:11px 18px;">Batal</a>
+                    <span id="startHintText" style="font-size:12px;color:#b45309;font-weight:700;">
+                        Tandai posisi atlet (dan lawan jika 2 orang) pada semua ronde terlebih dahulu untuk mengaktifkan tombol ini.
+                    </span>
                 </div>
             </form>
         </section>
@@ -346,8 +367,18 @@
     let wizardStep = 'moment';
     let currentMode = '1_orang';
 
+    function getInputMethod() {
+        const checked = document.querySelector('input[name="input_method"]:checked');
+        return checked ? checked.value : 'link';
+    }
+
+    function onInputMethodChange() {
+        renderRoundInputs();
+    }
+
     function renderRoundInputs() {
         const count = parseInt(document.getElementById('roundCountSelect').value, 10) || 1;
+        const method = getInputMethod();
         document.getElementById('roundSummaryLabel').textContent = count + ' Video Dianalisis';
         const container = document.getElementById('roundsContainer');
         container.innerHTML = '';
@@ -357,19 +388,156 @@
             const box = document.createElement('div');
             box.className = 'round-box';
             const modeText = state.mode === '2_orang' ? '✓ Atlet & Lawan Ditandai (2 Orang)' : '✓ Atlet Ditandai (1 Orang)';
-            box.innerHTML = `
-                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;gap:8px;flex-wrap:wrap;">
-                    <strong style="font-size:13px;">Video Ronde ${i}</strong>
-                    <span id="badge-round-${i}" class="badge-marked" style="display:${state.marked ? 'inline-block' : 'none'};">${modeText}</span>
-                </div>
-                <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
-                    <input type="file" name="videos[]" id="video-input-${i}" accept="video/mp4,video/quicktime,video/x-msvideo,video/x-matroska,video/webm" required onchange="onVideoSelected(${i}, this)" style="max-width:100%;">
-                    <button type="button" class="btn-outline" id="mark-btn-${i}" style="display:none;" onclick="openMarkerModal(${i})">Ubah Penandaan</button>
-                </div>
-                <div id="file-info-${i}" style="font-size:12px;color:#64748b;margin-top:6px;"></div>
-            `;
+
+            if (method === 'link') {
+                const savedLink = state.link || '';
+                const savedToken = state.tempToken || '';
+                box.innerHTML = `
+                    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;gap:8px;flex-wrap:wrap;">
+                        <strong style="font-size:13px;">Link Video Ronde ${i}</strong>
+                        <span id="badge-round-${i}" class="badge-marked" style="display:${state.marked ? 'inline-block' : 'none'};">${modeText}</span>
+                    </div>
+                    <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
+                        <input type="url" name="video_links[]" id="video-link-${i}" class="input" style="flex:1;min-width:240px;"
+                            placeholder="https://contoh.com/video-ronde-${i}.mp4"
+                            value="${savedLink.replace(/"/g, '&quot;')}"
+                            required oninput="onLinkChanged(${i}, this.value)">
+                        <input type="hidden" name="temp_tokens[]" id="temp-token-${i}" value="${savedToken}">
+                        <button type="button" class="btn-dark" id="fetch-btn-${i}" onclick="fetchLinkAndMark(${i})">Analisis Video Ini</button>
+                        <button type="button" class="btn-outline" id="mark-btn-${i}" style="display:${state.url ? 'inline-block' : 'none'};" onclick="openMarkerModal(${i})">Ubah Penandaan</button>
+                    </div>
+                    <div id="file-info-${i}" style="font-size:12px;color:#64748b;margin-top:6px;">
+                        ${state.marked ? 'Video sudah ditandai dan siap dianalisis.' : (state.url ? 'Video berhasil diunduh sementara. Silakan tandai atlet.' : 'Masukkan link video lalu klik "Analisis Video Ini" untuk mengunduh & menandai atlet.')}
+                    </div>
+                `;
+            } else {
+                box.innerHTML = `
+                    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;gap:8px;flex-wrap:wrap;">
+                        <strong style="font-size:13px;">Video MP4 Ronde ${i}</strong>
+                        <span id="badge-round-${i}" class="badge-marked" style="display:${state.marked ? 'inline-block' : 'none'};">${modeText}</span>
+                    </div>
+                    <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
+                        <input type="file" name="videos[]" id="video-input-${i}" accept="video/mp4,video/quicktime,video/x-msvideo,video/x-matroska,video/webm" required onchange="onVideoSelected(${i}, this)" style="max-width:100%;">
+                        <button type="button" class="btn-outline" id="mark-btn-${i}" style="display:${state.url ? 'inline-block' : 'none'};" onclick="openMarkerModal(${i})">Ubah Penandaan</button>
+                    </div>
+                    <div id="file-info-${i}" style="font-size:12px;color:#64748b;margin-top:6px;">${state.file ? 'File terpilih: ' + state.file.name : ''}</div>
+                `;
+            }
+
             container.appendChild(box);
         }
+        syncStartButton();
+    }
+
+    function syncStartButton() {
+        const count = parseInt(document.getElementById('roundCountSelect').value, 10) || 1;
+        const btn = document.getElementById('startAnalysisBtn');
+        const hint = document.getElementById('startHintText');
+        if (!btn) return;
+
+        let allMarked = true;
+        for (let i = 1; i <= count; i++) {
+            if (!roundState[i] || !roundState[i].marked) {
+                allMarked = false;
+                break;
+            }
+        }
+
+        btn.disabled = !allMarked;
+        btn.style.opacity = allMarked ? '1' : '0.5';
+        btn.style.cursor = allMarked ? 'pointer' : 'not-allowed';
+        if (hint) {
+            hint.style.display = allMarked ? 'none' : 'inline';
+        }
+    }
+
+    function onLinkChanged(roundNum, val) {
+        roundState[roundNum] = roundState[roundNum] || {};
+        roundState[roundNum].link = val;
+        roundState[roundNum].url = null;
+        roundState[roundNum].tempToken = null;
+        roundState[roundNum].marked = false;
+        const tokenEl = document.getElementById('temp-token-' + roundNum);
+        if (tokenEl) tokenEl.value = '';
+        const badge = document.getElementById('badge-round-' + roundNum);
+        if (badge) badge.style.display = 'none';
+        const markBtn = document.getElementById('mark-btn-' + roundNum);
+        if (markBtn) markBtn.style.display = 'none';
+        const infoEl = document.getElementById('file-info-' + roundNum);
+        if (infoEl) {
+            infoEl.innerHTML = val.trim()
+                ? 'Klik <strong>Analisis Video Ini</strong> untuk mengunduh video sementara dan menandai atlet.'
+                : 'Masukkan link video lalu klik "Analisis Video Ini" untuk mengunduh & menandai atlet.';
+        }
+        syncStartButton();
+    }
+
+    function fetchLinkAndMark(roundNum) {
+        const inputEl = document.getElementById('video-link-' + roundNum);
+        const btn = document.getElementById('fetch-btn-' + roundNum);
+        const infoEl = document.getElementById('file-info-' + roundNum);
+        const url = inputEl ? inputEl.value.trim() : '';
+
+        if (!url) {
+            alert('Masukkan link video terlebih dahulu.');
+            return;
+        }
+
+        if (btn) {
+            btn.disabled = true;
+            btn.textContent = 'Mengunduh video...';
+        }
+        if (infoEl) {
+            infoEl.innerHTML = '<span style="color:#b45309;">Sedang mengambil video dari link untuk pratinjau penandaan...</span>';
+        }
+
+        const martialArtSelect = document.querySelector('select[name="martial_art_id"]');
+        const martialArtId = martialArtSelect ? martialArtSelect.value : null;
+
+        fetch('{{ route('video-analysis.fetch-link') }}', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'Accept': 'application/json',
+                'X-CSRF-TOKEN': '{{ csrf_token() }}'
+            },
+            body: JSON.stringify({ url, martial_art_id: martialArtId || null })
+        })
+        .then(async res => {
+            const data = await res.json();
+            if (!res.ok) {
+                throw new Error(data.message || 'Gagal mengunduh video dari link.');
+            }
+            return data;
+        })
+        .then(data => {
+            roundState[roundNum] = roundState[roundNum] || {};
+            roundState[roundNum].link = url;
+            roundState[roundNum].tempToken = data.token;
+            roundState[roundNum].url = data.preview_url;
+
+            const tokenEl = document.getElementById('temp-token-' + roundNum);
+            if (tokenEl) tokenEl.value = data.token;
+
+            const markBtn = document.getElementById('mark-btn-' + roundNum);
+            if (markBtn) markBtn.style.display = 'inline-block';
+
+            if (infoEl) {
+                infoEl.innerHTML = '<span style="color:#16a34a;">Video berhasil diunduh sementara. Silakan tandai posisi atlet!</span>';
+            }
+            openMarkerModal(roundNum);
+        })
+        .catch(err => {
+            if (infoEl) {
+                infoEl.innerHTML = `<span style="color:#dc2626;">${err.message}</span>`;
+            }
+        })
+        .finally(() => {
+            if (btn) {
+                btn.disabled = false;
+                btn.textContent = 'Analisis Video Ini';
+            }
+        });
     }
 
     function onVideoSelected(roundNum, input) {
@@ -385,10 +553,19 @@
 
     function openMarkerModal(roundNum) {
         currentRound = roundNum;
+        roundState[roundNum] = roundState[roundNum] || {};
         const state = roundState[roundNum];
-        if (!state || !state.url) return;
+        const method = getInputMethod();
+        if (method === 'mp4' && !state.url) return;
 
         const video = document.getElementById('wizardVideo');
+        if (!state.url) return;
+
+        document.getElementById('dotKamu').style.display = 'none';
+        document.getElementById('dotLawan').style.display = 'none';
+        document.getElementById('descKamuInput').value = state.athlete_desc || '';
+        document.getElementById('descLawanInput').value = state.opponent_desc || '';
+
         video.src = state.url;
         video.onloadedmetadata = () => {
             const slider = document.getElementById('videoSeekSlider');
@@ -508,6 +685,10 @@
 
     function nextWizardStep() {
         if (wizardStep === 'mark_kamu') {
+            if (!roundState[currentRound].athlete_x || !roundState[currentRound].athlete_y) {
+                alert('Klik pada tubuh Anda di gambar terlebih dahulu untuk menandai posisi Anda.');
+                return;
+            }
             showWizardStep('confirm_kamu');
         } else if (wizardStep === 'confirm_kamu') {
             roundState[currentRound].athlete_desc = document.getElementById('descKamuInput').value;
@@ -517,6 +698,10 @@
                 finishRoundMarking();
             }
         } else if (wizardStep === 'mark_lawan') {
+            if (!roundState[currentRound].opponent_x || !roundState[currentRound].opponent_y) {
+                alert('Klik pada tubuh lawan di gambar terlebih dahulu untuk menandai posisi lawan.');
+                return;
+            }
             showWizardStep('confirm_lawan');
         } else if (wizardStep === 'confirm_lawan') {
             roundState[currentRound].opponent_desc = document.getElementById('descLawanInput').value;
@@ -532,19 +717,22 @@
             : '✓ Atlet Ditandai (1 Orang)';
         badge.style.display = 'inline-block';
 
-        const payload = Object.keys(roundState).map(k => ({
-            round: parseInt(k, 10),
-            moment_time: roundState[k].moment_time || 0,
-            mode: roundState[k].mode || '1_orang',
-            athlete_x: roundState[k].athlete_x || 50,
-            athlete_y: roundState[k].athlete_y || 50,
-            athlete_desc: roundState[k].athlete_desc || '',
-            opponent_x: roundState[k].opponent_x || null,
-            opponent_y: roundState[k].opponent_y || null,
-            opponent_desc: roundState[k].opponent_desc || '',
-        }));
+        const payload = Object.keys(roundState)
+            .filter(k => roundState[k] && roundState[k].marked)
+            .map(k => ({
+                round: parseInt(k, 10),
+                moment_time: roundState[k].moment_time || 0,
+                mode: roundState[k].mode || '1_orang',
+                athlete_x: roundState[k].athlete_x,
+                athlete_y: roundState[k].athlete_y,
+                athlete_desc: roundState[k].athlete_desc || '',
+                opponent_x: roundState[k].opponent_x || null,
+                opponent_y: roundState[k].opponent_y || null,
+                opponent_desc: roundState[k].opponent_desc || '',
+            }));
         document.getElementById('markersJsonInput').value = JSON.stringify(payload);
         closeMarkerModal();
+        syncStartButton();
     }
 
     renderRoundInputs();

@@ -156,9 +156,9 @@
 
             <div class="guide-box">
                 <strong>Petunjuk Analisis Video:</strong><br>
-                1. Klik <strong>Create</strong> untuk mengunggah video latihan/pertandingan (maksimal 12 ronde).<br>
-                2. Saat AI sedang menganalisis secara menyeluruh, status tampil <strong>proses</strong> dan tombol <strong>Detail</strong> dinonaktifkan agar tidak mengganggu proses AI.<br>
-                3. Setelah status berubah menjadi <strong>selesai</strong>, klik <strong>Detail</strong> untuk melihat video &amp; hasil analisis per ronde.
+                1. Klik <strong>Create</strong> untuk menganalisis video latihan/pertandingan (maksimal <strong>3 ronde</strong>).<br>
+                2. Jika memilih <strong>Link Video</strong>, status tampil <strong>proses</strong> hingga AI selesai mengambil &amp; menganalisis video; setelah selesai hanya link &amp; hasil yang disimpan (maksimal <strong>10 data</strong> terbaru, data ke-11 otomatis terhapus).<br>
+                3. Jika memilih <strong>Upload MP4</strong>, hasil analisis tetap masuk ke tabel ini, sedangkan file videonya langsung dihapus permanen agar tidak memenuhi penyimpanan.
             </div>
 
             <div style="overflow-x:auto;">
